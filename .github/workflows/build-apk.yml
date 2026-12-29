@@ -47,7 +47,24 @@ jobs:
           from pathlib import Path
 
           files = {
-              "settings.gradle.kts": 'rootProject.name = "THC Cashier"\ninclude(":app")\n',
+              "settings.gradle.kts": (
+                  'pluginManagement {\n'
+                  '  repositories {\n'
+                  '    google()\n'
+                  '    mavenCentral()\n'
+                  '    gradlePluginPortal()\n'
+                  '  }\n'
+                  '}\n'
+                  'dependencyResolutionManagement {\n'
+                  '  repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n'
+                  '  repositories {\n'
+                  '    google()\n'
+                  '    mavenCentral()\n'
+                  '  }\n'
+                  '}\n'
+                  'rootProject.name = "THC Cashier"\n'
+                  'include(":app")\n'
+              ),
               "build.gradle.kts": (
                   'plugins {\n'
                   '  id("com.android.application") version "8.5.2" apply false\n'
