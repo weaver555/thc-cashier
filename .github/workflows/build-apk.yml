@@ -15,6 +15,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
@@ -25,8 +28,18 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Android SDK Packages
+        run: |
+          set -euo pipefail
+          SDKMANAGER="/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find /usr/local/lib/android/sdk/cmdline-tools -maxdepth 3 -name sdkmanager -type f | head -n 1)"
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
 
       - name: Scaffold Android WebView Project
         run: |
@@ -129,7 +142,8 @@ jobs:
                   '      public boolean onShowFileChooser(WebView wv, ValueCallback<Uri[]> cb, FileChooserParams params) {\n'
                   '        if (filePathCallback != null) filePathCallback.onReceiveValue(null);\n'
                   '        filePathCallback = cb;\n'
-                  '        startActivityForResult(params.createIntent(), FILE_CHOOSER_RESULT);\n'
+                  '        Intent intent = params.createIntent();\n'
+                  '        startActivityForResult(intent, FILE_CHOOSER_RESULT);\n'
                   '        return true;\n'
                   '      }\n'
                   '    });\n\n'
@@ -155,15 +169,6 @@ jobs:
                   '  }\n'
                   '}\n'
               ),
-              "gradle/wrapper/gradle-wrapper.properties": (
-                  'distributionBase=GRADLE_USER_HOME\n'
-                  'distributionPath=wrapper/dists\n'
-                  'distributionUrl=https\\://services.gradle.org/distributions/gradle-8.7-bin.zip\n'
-                  'networkTimeout=10000\n'
-                  'validateDistributionUrl=true\n'
-                  'zipStoreBase=GRADLE_USER_HOME\n'
-                  'zipStorePath=wrapper/dists\n'
-              ),
           }
 
           for rel, content in files.items():
@@ -171,15 +176,13 @@ jobs:
               p.parent.mkdir(parents=True, exist_ok=True)
               p.write_text(content, encoding="utf-8")
           PY
-          curl -fsSL https://raw.githubusercontent.com/gradle/gradle/v8.7.0/gradle/wrapper/gradle-wrapper.jar -o gradle/wrapper/gradle-wrapper.jar
-          cat > gradlew <<'EOF'
-          #!/usr/bin/env sh
-          exec java -jar gradle/wrapper/gradle-wrapper.jar "$@"
-          EOF
-          chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Install Gradle 8.7 & Build Debug APK
+        run: |
+          set -euo pipefail
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp/gradle
+          /tmp/gradle/gradle-8.7/bin/gradle assembleDebug --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
