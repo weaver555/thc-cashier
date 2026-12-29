@@ -1,0 +1,182 @@
+name: Build THC Cashier APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Scaffold Android App
+        run: |
+          mkdir -p app/src/main/java/ph/thc/cashier app/src/main/res/values
+          cat > settings.gradle.kts << 'EOF'
+          rootProject.name = "THC Cashier"
+          include(":app")
+          EOF
+          cat > build.gradle.kts << 'EOF'
+          plugins {
+            id("com.android.application") version "8.5.2" apply false
+          }
+          EOF
+          cat > app/build.gradle.kts << 'EOF'
+          plugins {
+            id("com.android.application")
+          }
+          android {
+            namespace = "ph.thc.cashier"
+            compileSdk = 34
+            defaultConfig {
+              applicationId = "ph.thc.cashier"
+              minSdk = 24
+              targetSdk = 34
+              versionCode = 1
+              versionName = "1.0.0"
+            }
+            buildTypes {
+              release { isMinifyEnabled = false }
+            }
+          }
+          EOF
+          cat > app/src/main/res/values/strings.xml << 'EOF'
+          <resources>
+            <string name="app_name">THC Cashier</string>
+          </resources>
+          EOF
+          cat > app/src/main/AndroidManifest.xml << 'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+            <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+            <application
+              android:label="@string/app_name"
+              android:usesCleartextTraffic="false">
+              <activity
+                android:name=".MainActivity"
+                android:exported="true"
+                android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/ph/thc/cashier/MainActivity.java << 'EOF'
+          package ph.thc.cashier;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          public class MainActivity extends Activity {
+            private static final int FILE_CHOOSER_RESULT = 1001;
+            private ValueCallback<Uri[]> filePathCallback;
+            private WebView webView;
+
+            @Override
+            protected void onCreate(Bundle savedInstanceState) {
+              super.onCreate(savedInstanceState);
+              webView = new WebView(this);
+              WebSettings s = webView.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setDatabaseEnabled(true);
+              s.setMediaPlaybackRequiresUserGesture(false);
+
+              webView.setWebViewClient(new WebViewClient() {
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                  if (url.startsWith("sms:") || url.startsWith("tel:")) {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    return true;
+                  }
+                  return false;
+                }
+              });
+
+              webView.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public boolean onShowFileChooser(WebView wv, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                  if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+                  filePathCallback = cb;
+                  Intent intent = params.createIntent();
+                  startActivityForResult(intent, FILE_CHOOSER_RESULT);
+                  return true;
+                }
+              });
+
+              webView.loadUrl("https://weaver555.github.io/thc-menu/?page=cashier");
+              setContentView(webView);
+            }
+
+            @Override
+            protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+              super.onActivityResult(requestCode, resultCode, data);
+              if (requestCode == FILE_CHOOSER_RESULT && filePathCallback != null) {
+                Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+                filePathCallback.onReceiveValue(results);
+                filePathCallback = null;
+              }
+            }
+
+            @Override
+            public void onBackPressed() {
+              if (webView != null && webView.canGoBack()) {
+                webView.goBack();
+              } else {
+                super.onBackPressed();
+              }
+            }
+          }
+          EOF
+          gradle wrapper --gradle-version 8.7 --distribution-type bin
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: thc-cashier-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Replace latest release tag
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          git fetch --tags --force
+          git tag -d latest || true
+          git push origin :refs/tags/latest || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Publish to Latest Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: THC Cashier Latest APK
+          files: app/build/outputs/apk/debug/app-debug.apk
+          make_latest: true
